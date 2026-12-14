@@ -1,0 +1,14 @@
+# Embedded Rhino runtime and ContextFactory callbacks
+-keep class org.mozilla.javascript.** { *; }
+-keep class com.movexa.app.data.JsExtensionRuntime { *; }
+-keep class com.movexa.app.data.JsExtensionMetadata { *; }
+-keep class com.movexa.app.data.JsExtensionStorage { *; }
+-keep class com.movexa.app.data.ExtensionScriptException { *; }
+-keep class com.movexa.app.data.MediaItem { *; }
+-keep class com.movexa.app.data.StreamOption { *; }
+-keep class com.movexa.app.data.SubtitleOption { *; }
+-keep class com.movexa.app.data.InstalledExtension { *; }
+-keep class com.movexa.app.data.AvailableExtension { *; }
+-keep class com.movexa.app.data.GroupedSearchSection { *; }
+-keep class org.jsoup.** { *; }
+-dontwarn org.mozilla.javascript.**
