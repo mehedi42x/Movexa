@@ -66,17 +66,54 @@ fun ExtensionsScreen(state: AppState, onBack: () -> Unit, showMessage: (String) 
             } finally { loading = false }
         }
     }
+    fun installCs3(bytes: ByteArray, fileName: String, type: ExtensionSourceType) {
+        loading = true
+        state.scope.launch {
+            try {
+                val manifest = withContext(Dispatchers.IO) { Cs3PluginLoader.inspect(bytes, fileName) }
+                val old = Store.extensions().firstOrNull { it.id == manifest.id }
+                val ext = InstalledExtension(
+                    id = manifest.id,
+                    title = manifest.title,
+                    description = manifest.description,
+                    version = manifest.version,
+                    code = "CS3 Plugin (${bytes.size / 1024} KB)",
+                    sourceType = type,
+                    isEnabled = old?.isEnabled ?: true,
+                    installedAt = old?.installedAt ?: System.currentTimeMillis(),
+                    kind = ExtensionKind.CS3,
+                    pluginClassName = manifest.pluginClassName,
+                )
+                withContext(Dispatchers.IO) { Store.installCs3Extension(ext, bytes) }
+                reload()
+                showMessage("${manifest.title} (.cs3) ${if (old == null) "installed" else "updated"}.")
+            } catch (e: Exception) {
+                showMessage("CS3 plugin was not installed: ${e.message ?: "invalid .cs3 archive"}.")
+            } finally { loading = false }
+        }
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) state.scope.launch {
             try {
-                val code = withContext(Dispatchers.IO) {
+                val (fileName, bytes) = withContext(Dispatchers.IO) {
                     val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                         ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-                    require(name?.endsWith(".js", ignoreCase = true) == true) { "Choose a .js file" }
-                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                        ?: "extension"
+                    val rawBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                         ?: error("Could not read selected file")
+                    name to rawBytes
                 }
-                install(code, ExtensionSourceType.LOCAL_FILE)
+                val isZipMagic = bytes.size >= 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte()
+                when {
+                    fileName.endsWith(".cs3", ignoreCase = true) || isZipMagic ->
+                        installCs3(bytes, fileName, ExtensionSourceType.LOCAL_FILE)
+                    fileName.endsWith(".js", ignoreCase = true) ->
+                        install(bytes.toString(Charsets.UTF_8), ExtensionSourceType.LOCAL_FILE)
+                    else -> {
+                        // Fallback: try JS text validation if not a ZIP/.cs3
+                        install(bytes.toString(Charsets.UTF_8), ExtensionSourceType.LOCAL_FILE)
+                    }
+                }
             } catch (e: Exception) { showMessage("Import failed: ${e.message}") }
         }
     }
@@ -117,7 +154,7 @@ fun ExtensionsScreen(state: AppState, onBack: () -> Unit, showMessage: (String) 
     }
 
     Column(Modifier.fillMaxSize()) {
-        SubScreenHeader("Extensions", "JavaScript sources · independent and isolated", onBack)
+        SubScreenHeader("Extensions", "Supports .js & .cs3 plugins independently", onBack)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
             Text("Home priority / হোম অগ্রাধিকার", style = MaterialTheme.typography.titleMedium, color = NovaColors.TextPrimary)
             Spacer(Modifier.height(8.dp))
@@ -145,7 +182,7 @@ fun ExtensionsScreen(state: AppState, onBack: () -> Unit, showMessage: (String) 
             OutlinedTextField(endpointUrl, { endpointUrl = it }, label = { Text("Extensions endpoint (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(onClick = ::fetchCatalog, enabled = !loading) { Icon(Icons.Filled.Refresh, null); Spacer(Modifier.width(5.dp)); Text("Load catalog") }
-                OutlinedButton(onClick = { picker.launch(arrayOf("text/*", "application/javascript", "application/x-javascript", "*/*")) }) { Icon(Icons.Filled.Add, null); Spacer(Modifier.width(5.dp)); Text("Import .js") }
+                OutlinedButton(onClick = { picker.launch(arrayOf("text/*", "application/javascript", "application/x-javascript", "*/*")) }) { Icon(Icons.Filled.Add, null); Spacer(Modifier.width(5.dp)); Text("Import .js / .cs3") }
             }
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = accent.primary)
             catalog.forEach { ext ->
@@ -175,7 +212,7 @@ fun ExtensionsScreen(state: AppState, onBack: () -> Unit, showMessage: (String) 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.Extension, null, tint = accent.primary)
                         Spacer(Modifier.width(9.dp))
-                        Column(Modifier.weight(1f)) { Text(ext.title, color = NovaColors.TextPrimary, fontWeight = FontWeight.SemiBold); Text("${ext.id} · v${ext.version} · ${ext.sourceType.name.lowercase()}", color = NovaColors.TextSecondary, style = MaterialTheme.typography.bodySmall) }
+                        Column(Modifier.weight(1f)) { Text(ext.title, color = NovaColors.TextPrimary, fontWeight = FontWeight.SemiBold); Text("[${ext.kind.name}] ${ext.id} · v${ext.version} · ${ext.sourceType.name.lowercase()}", color = NovaColors.TextSecondary, style = MaterialTheme.typography.bodySmall) }
                         Switch(checked = ext.isEnabled, onCheckedChange = { Store.setExtensionEnabled(ext.id, it); reload() })
                     }
                     if (ext.description.isNotBlank()) Text(ext.description, color = NovaColors.TextSecondary, style = MaterialTheme.typography.bodySmall)

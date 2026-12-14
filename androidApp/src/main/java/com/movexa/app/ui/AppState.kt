@@ -5,6 +5,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.movexa.app.data.ContentRow
+import com.movexa.app.data.Cs3PluginLoader
+import com.movexa.app.data.ExtensionKind
 import com.movexa.app.data.ExtensionSourceType
 import com.movexa.app.data.GroupedSearchSection
 import com.movexa.app.data.InstalledExtension
@@ -44,8 +46,14 @@ class AppState(private val appContext: Context) {
     var homeRefreshing by mutableStateOf(false)
         private set
 
-    private fun extensionProviders(): List<Pair<InstalledExtension, JsExtensionProvider>> =
-        extensions.filter { it.isEnabled }.map { it to JsExtensionProvider(it, appContext) }
+    private fun extensionProviders(): List<Pair<InstalledExtension, MediaProvider>> =
+        extensions.filter { it.isEnabled }.mapNotNull { ext ->
+            val provider: MediaProvider? = when (ext.kind) {
+                ExtensionKind.JS -> JsExtensionProvider(ext, appContext)
+                ExtensionKind.CS3 -> runCatching { Cs3PluginLoader.loadProvider(appContext, ext) }.getOrNull()
+            }
+            provider?.let { ext to it }
+        }
 
     val providers: List<MediaProvider>
         get() = extensionProviders().map { it.second }
@@ -118,7 +126,12 @@ class AppState(private val appContext: Context) {
     suspend fun liveItems(): List<MediaItem> = withContext(Dispatchers.IO) {
         extensionProviders().map { (_, provider) -> provider }
             .map { provider -> async {
-                runCatching { provider.liveChannels() }.getOrDefault(emptyList())
+                runCatching {
+                    when (provider) {
+                        is JsExtensionProvider -> provider.liveChannels()
+                        else -> provider.homeRows().flatMap { it.items }.filter { it.kind.name == "LIVE" }
+                    }
+                }.getOrDefault(emptyList())
             } }
             .awaitAll().flatten().distinctBy { it.key }
     }

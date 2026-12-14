@@ -1,6 +1,10 @@
 package com.movexa.app
 
+import com.movexa.app.data.Cs3PluginLoader
 import com.movexa.app.data.JsUnpacker
+import java.io.ByteArrayOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import com.movexa.app.data.MediaItem
 import com.movexa.app.data.parseM3u
 import org.junit.Assert.assertEquals
@@ -36,5 +40,21 @@ class ExtensionEngineTest {
         assertEquals(item.extensionPayload, restored.extensionPayload)
         assertEquals(item.detailsJson, restored.detailsJson)
         assertTrue(restored.key.contains("ext:test"))
+    }
+
+    @Test fun cs3InspectSupportsArbitraryPackageName() {
+        val baos = ByteArrayOutputStream()
+        ZipOutputStream(baos).use { zos ->
+            zos.putNextEntry(ZipEntry("classes.dex"))
+            zos.write(byteArrayOf(0x64, 0x65, 0x78, 0x0A))
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("manifest.json"))
+            zos.write("{\"name\":\"CustomSource\",\"version\":2,\"pluginClassName\":\"org.arbitrary.pkg.CustomPlugin\"}".toByteArray())
+            zos.closeEntry()
+        }
+        val manifest = Cs3PluginLoader.inspect(baos.toByteArray(), "custom.cs3")
+        assertEquals("CustomSource", manifest.title)
+        assertEquals("2", manifest.version)
+        assertEquals("org.arbitrary.pkg.CustomPlugin", manifest.pluginClassName)
     }
 }

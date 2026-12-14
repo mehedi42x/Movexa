@@ -89,6 +89,7 @@ data class StreamOption(
 }
 
 enum class ExtensionSourceType { REMOTE, LOCAL_FILE }
+enum class ExtensionKind { JS, CS3 }
 
 data class AvailableExtension(
     val id: String,
@@ -98,6 +99,7 @@ data class AvailableExtension(
     val code: String? = null,
     val downloadUrl: String? = null,
     val updatedAt: String? = null,
+    val kind: ExtensionKind = ExtensionKind.JS,
 )
 
 data class InstalledExtension(
@@ -109,6 +111,8 @@ data class InstalledExtension(
     val sourceType: ExtensionSourceType,
     val isEnabled: Boolean = true,
     val installedAt: Long = System.currentTimeMillis(),
+    val kind: ExtensionKind = ExtensionKind.JS,
+    val pluginClassName: String? = null,
 ) {
     val enabled: Boolean get() = isEnabled
 }

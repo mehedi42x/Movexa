@@ -44,10 +44,12 @@ data class ContinueEntry(
 object Store {
     private lateinit var prefs: SharedPreferences
     private lateinit var extensionDir: File
+    private lateinit var cs3Dir: File
 
     fun init(context: Context) {
         prefs = context.getSharedPreferences("novastream", Context.MODE_PRIVATE)
         extensionDir = File(context.filesDir, "extensions").apply { mkdirs() }
+        cs3Dir = File(context.filesDir, "cs3_plugins").apply { mkdirs() }
         safeContext = context.applicationContext
     }
 
@@ -194,12 +196,26 @@ object Store {
         return (0 until a.length()).mapNotNull { i -> runCatching {
             val o = a.getJSONObject(i)
             val id = safeExtensionId(o.optString("id"))
-            val file = File(extensionDir, "$id.js")
-            val code = if (file.isFile) file.readText() else o.optString("code")
-            InstalledExtension(id, o.optString("title"), o.optString("description"), o.optString("version"), code,
-                runCatching { ExtensionSourceType.valueOf(o.optString("sourceType", "LOCAL_FILE")) }.getOrDefault(ExtensionSourceType.LOCAL_FILE),
-                o.optBoolean("isEnabled", true), o.optLong("installedAt", System.currentTimeMillis()))
-        }.getOrNull() }.filter { it.code.isNotBlank() }
+            val kind = runCatching { ExtensionKind.valueOf(o.optString("kind", "JS")) }.getOrDefault(ExtensionKind.JS)
+            val file = if (kind == ExtensionKind.CS3) File(cs3Dir, "$id.cs3") else File(extensionDir, "$id.js")
+            val code = if (kind == ExtensionKind.CS3) {
+                if (file.isFile) "CS3 Plugin (${file.length() / 1024} KB)" else ""
+            } else {
+                if (file.isFile) file.readText() else o.optString("code")
+            }
+            InstalledExtension(
+                id = id,
+                title = o.optString("title"),
+                description = o.optString("description"),
+                version = o.optString("version"),
+                code = code,
+                sourceType = runCatching { ExtensionSourceType.valueOf(o.optString("sourceType", "LOCAL_FILE")) }.getOrDefault(ExtensionSourceType.LOCAL_FILE),
+                isEnabled = o.optBoolean("isEnabled", true),
+                installedAt = o.optLong("installedAt", System.currentTimeMillis()),
+                kind = kind,
+                pluginClassName = o.optString("pluginClassName").ifBlank { null },
+            )
+        }.getOrNull() }.filter { it.kind == ExtensionKind.CS3 || it.code.isNotBlank() }
     }
 
     /** Atomically writes validated code first, then swaps metadata; old code survives write failures. */
@@ -214,7 +230,7 @@ object Store {
         val all = extensions().filterNot { it.id == id } + extension
         writeArray("jsExtensions", JSONArray().apply { all.forEach { e -> put(JSONObject().apply {
             put("id", e.id); put("title", e.title); put("description", e.description); put("version", e.version)
-            put("sourceType", e.sourceType.name); put("isEnabled", e.isEnabled); put("installedAt", e.installedAt)
+            put("sourceType", e.sourceType.name); put("isEnabled", e.isEnabled); put("installedAt", e.installedAt); put("kind", e.kind.name); put("pluginClassName", e.pluginClassName ?: JSONObject.NULL)
         }) } })
     }
 
@@ -235,7 +251,7 @@ object Store {
     private fun writeExtensionMetadata(list: List<InstalledExtension>) {
         writeArray("jsExtensions", JSONArray().apply { list.forEach { e -> put(JSONObject().apply {
             put("id", e.id); put("title", e.title); put("description", e.description); put("version", e.version)
-            put("sourceType", e.sourceType.name); put("isEnabled", e.isEnabled); put("installedAt", e.installedAt)
+            put("sourceType", e.sourceType.name); put("isEnabled", e.isEnabled); put("installedAt", e.installedAt); put("kind", e.kind.name); put("pluginClassName", e.pluginClassName ?: JSONObject.NULL)
         }) } })
     }
 
@@ -243,6 +259,7 @@ object Store {
         writeExtensionMetadata(extensions().filterNot { it.id == id })
         File(extensionDir, "$id.js").delete()
         File(extensionDir, "$id.js.tmp").delete()
+        File(cs3Dir, "$id.cs3").delete()
         if (defaultExtensionId() == id) setDefaultExtensionId(null)
     }
 
@@ -259,6 +276,28 @@ object Store {
     fun setWorkerBaseUrl(url: String) { prefs.edit().putString("workerBaseUrl", url.trim()).apply() }
     fun extensionsEndpointUrl(): String = prefs.getString("extensionsEndpointUrl", "") ?: ""
     fun setExtensionsEndpointUrl(url: String) { prefs.edit().putString("extensionsEndpointUrl", url.trim()).apply() }
+
+    fun cs3File(id: String): File = File(cs3Dir, "${safeExtensionId(id)}.cs3")
+
+    fun installCs3Extension(extension: InstalledExtension, bytes: ByteArray) {
+        val id = safeExtensionId(extension.id)
+        val destination = File(cs3Dir, "$id.cs3")
+        if (destination.exists()) {
+            destination.setWritable(true)
+            destination.delete()
+        }
+        val temp = File(cs3Dir, "$id.cs3.tmp")
+        temp.writeBytes(bytes)
+        if (!temp.renameTo(destination)) {
+            temp.copyTo(destination, overwrite = true)
+            temp.delete()
+        }
+        // Android 14+ requires dynamically loaded DEX/APK files to be read-only.
+        destination.setReadOnly()
+        val all = extensions().filterNot { it.id == id } + extension.copy(kind = ExtensionKind.CS3)
+        writeExtensionMetadata(all)
+    }
+
     fun extensionFile(id: String): File = File(extensionDir, "${safeExtensionId(id)}.js")
 
     /** Namespace is derived from a validated id and cannot be selected by extension code. */
